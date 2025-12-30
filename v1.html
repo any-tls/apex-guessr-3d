@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>APEX GeoGuessr</title>
+    <style>
+        /* --- APEX STYLE THEME --- */
+        @import url('https://fonts.googleapis.com/css2?family=Teko:wght@400;600&family=Roboto:wght@400;700&display=swap');
+
+        :root {
+            --apex-red: #DA292A;
+            --apex-dark: #1A1A1A;
+            --apex-grey: #333333;
+            --apex-light: #F0F0F0;
+            --ui-font: 'Teko', sans-serif;
+            --body-font: 'Roboto', sans-serif;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            color: var(--apex-light);
+            font-family: var(--body-font);
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        /* --- LAYOUTS --- */
+        #game-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            display: none; /* Hidden initially */
+        }
+
+        #view-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Mobile Layout Split */
+        @media (max-width: 768px) {
+            #view-canvas { height: 60%; }
+            #minimap-container {
+                top: 60% !important;
+                right: 0 !important;
+                bottom: 0 !important;
+                left: 0 !important;
+                width: 100% !important;
+                height: 40% !important;
+                border-top: 2px solid var(--apex-red);
+            }
+        }
+
+        /* --- UI ELEMENTS --- */
+        .apex-panel {
+            background: rgba(20, 20, 20, 0.9);
+            border-left: 4px solid var(--apex-red);
+            padding: 20px;
+            clip-path: polygon(0 0, 100% 0, 100% 90%, 95% 100%, 0 100%);
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+
+        .apex-btn {
+            background: var(--apex-red);
+            color: white;
+            border: none;
+            padding: 10px 30px;
+            font-family: var(--ui-font);
+            font-size: 1.5rem;
+            text-transform: uppercase;
+            cursor: pointer;
+            clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+            transition: transform 0.1s, background 0.2s;
+            letter-spacing: 1px;
+        }
+        .apex-btn:hover { background: #ff4444; transform: scale(1.05); }
+        .apex-btn:active { transform: scale(0.95); }
+
+        /* MAIN MENU */
+        #menu-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: url('https://assets.codepen.io/108082/apex_bg_placeholder.jpg') no-repeat center center/cover;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        .menu-box {
+            width: 90%; max-width: 400px;
+            text-align: center;
+        }
+        h1 { font-family: var(--ui-font); font-size: 4rem; margin: 0; color: var(--apex-red); text-shadow: 2px 2px 0 #000; }
+        .input-group { margin: 15px 0; text-align: left; }
+        label { font-family: var(--ui-font); font-size: 1.2rem; display: block; }
+        input, select {
+            width: 100%; padding: 10px;
+            background: rgba(0,0,0,0.5); border: 1px solid #555; color: white;
+            font-family: var(--body-font);
+        }
+
+        /* MINIMAP (PC Bottom Right) */
+        #minimap-container {
+            position: absolute;
+            bottom: 20px; right: 20px;
+            width: 300px; height: 300px;
+            background: rgba(0,0,0,0.8);
+            border: 2px solid var(--apex-light);
+            overflow: hidden;
+            z-index: 10;
+            transition: width 0.3s, height 0.3s;
+        }
+        
+        #map-image-layer {
+            width: 100%; height: 100%;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+            position: relative;
+            cursor: crosshair;
+            transform-origin: center;
+        }
+
+        /* ROUND INFO & CONTROLS */
+        #hud-top {
+            position: absolute; top: 0; left: 0; width: 100%;
+            padding: 10px;
+            display: flex; justify-content: space-between;
+            pointer-events: none;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.8), transparent);
+        }
+        .hud-stat {
+            font-family: var(--ui-font); font-size: 1.5rem;
+            background: rgba(0,0,0,0.6); padding: 5px 15px;
+            border-bottom: 2px solid var(--apex-red);
+        }
+        
+        #return-btn {
+            pointer-events: auto;
+            font-size: 1rem; padding: 5px 15px;
+        }
+
+        #guess-btn {
+            position: absolute; bottom: 10px; left: 50%;
+            transform: translateX(-50%);
+            width: 80%;
+            z-index: 20;
+            display: none; /* Shown when pin dropped */
+        }
+        /* Make guess button visible inside map container on desktop if prefered, but overlay is easier */
+        #minimap-container:hover #guess-btn { display: block; }
+        
+        /* OVERLAY MESSAGES */
+        #message-overlay {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            display: none;
+            z-index: 50;
+        }
+        
+        /* LOADING */
+        #loading {
+            position: absolute; top:0; left:0; width:100%; height:100%;
+            background: #000; z-index: 200;
+            display: none; flex-direction: column;
+            justify-content: center; align-items: center;
+        }
+        .loader {
+            border: 4px solid #333; border-top: 4px solid var(--apex-red);
+            border-radius: 50%; width: 50px; height: 50px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* MAP CONTROLS */
+        .map-ctrl {
+            position: absolute; top: 10px; right: 10px;
+            background: #333; color: white; border: 1px solid #555;
+            width: 30px; height: 30px; font-weight: bold; cursor: pointer;
+        }
+        .map-ctrl:nth-child(2) { top: 45px; } /* Zoom out */
+
+        /* NAV MARKER (3D Overlay) */
+        #nav-cursor {
+            position: absolute; pointer-events: none;
+            width: 40px; height: 40px;
+            border: 2px solid var(--apex-red);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            box-shadow: 0 0 10px var(--apex-red);
+            background: rgba(218, 41, 42, 0.2);
+            transition: opacity 0.2s;
+        }
+    </style>
+    <script async src="https://unpkg.com/es-module-shims@1.6.3/dist/es-module-shims.js"></script>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.154.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.154.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="loading">
+        <div class="loader"></div>
+        <h2 style="font-family: var(--ui-font); margin-top: 20px;">LOADING MAP ASSETS...</h2>
+    </div>
+
+    <div id="menu-screen">
+        <div class="apex-panel menu-box">
+            <h1>APEX GUESSER</h1>
+            <div class="input-group">
+                <label>MAP FILE (e.g., 'kingscanyon')</label>
+                <input type="text" id="map-name" value="olympus" placeholder="filename without extension">
+            </div>
+            <div class="input-group">
+                <label>ROUNDS</label>
+                <input type="number" id="round-count" value="5" min="1" max="10">
+            </div>
+            <button class="apex-btn" id="start-btn">DEPLOY</button>
+        </div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="view-canvas"></canvas>
+        <div id="nav-cursor"></div> <div id="hud-top">
+            <div class="hud-stat">ROUND: <span id="round-display">1/5</span></div>
+            <button class="apex-btn" id="return-btn" style="font-size: 1rem;">RESPAWN</button>
+            <div class="hud-stat">SCORE: <span id="score-display">0</span></div>
+        </div>
+
+        <div id="minimap-container">
+            <div id="map-image-layer">
+                <div id="map-pin" style="position: absolute; width:10px; height:10px; background:var(--apex-red); border-radius:50%; border:2px solid white; transform:translate(-50%, -50%); display:none; pointer-events:none;"></div>
+            </div>
+            <button class="map-ctrl" id="zoom-in">+</button>
+            <button class="map-ctrl" id="zoom-out">-</button>
+            <button class="apex-btn" id="guess-btn">GUESS LOCATION</button>
+        </div>
+
+        <div id="message-overlay" class="apex-panel">
+            <h2 id="msg-title" style="font-family: var(--ui-font); font-size: 3rem; margin:0; color:var(--apex-red);">CHAMPION</h2>
+            <p id="msg-detail">5000 POINTS</p>
+            <button class="apex-btn" id="next-round-btn">NEXT ROUND</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+        // --- GAME STATE ---
+        const state = {
+            mapName: '',
+            maxRounds: 5,
+            currentRound: 1,
+            totalScore: 0,
+            spawnPoint: new THREE.Vector3(),
+            currentLoc: new THREE.Vector3(),
+            isRoundActive: false,
+            mapZoom: 1,
+            mapOffset: { x: 0, y: 0 },
+            pinPosition: null // {x, y} percentage 0-1
+        };
+
+        // --- THREE.JS VARIABLES ---
+        let scene, camera, renderer, raycaster, mouse;
+        let mapModel;
+        let groundMeshes = [];
+        let isDraggingView = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let cameraAngle = { phi: 0, theta: 0 }; // For custom look controls
+
+        // Constants
+        const PLAYER_HEIGHT = 1.6; // meters
+        const MAX_COORD = 500; // Map scale assumption (adjust based on GLB real size)
+        
+        // --- INITIALIZATION ---
+        const init = () => {
+            // Scene Setup
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB); // Sky blue fallback
+            scene.fog = new THREE.Fog(0x87CEEB, 20, 300); // Lightweight fog for depth
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 500);
+            
+            // Renderer (Lightweight settings)
+            const canvas = document.getElementById('view-canvas');
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); // Limit pixel ratio
+            renderer.shadowMap.enabled = false; // Disable shadows for speed
+
+            // Lighting (Simple)
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            scene.add(ambientLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
+            dirLight.position.set(100, 200, 100);
+            scene.add(dirLight);
+
+            // Raycaster for movement & ground check
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+
+            // Event Listeners
+            window.addEventListener('resize', onWindowResize);
+            setupInput();
+            
+            // UI bindings
+            document.getElementById('start-btn').addEventListener('click', startGame);
+            document.getElementById('return-btn').addEventListener('click', returnToSpawn);
+            document.getElementById('guess-btn').addEventListener('click', makeGuess);
+            document.getElementById('next-round-btn').addEventListener('click', nextRound);
+            setupMapControls();
+        };
+
+        // --- GAME LOGIC ---
+
+        const startGame = async () => {
+            state.mapName = document.getElementById('map-name').value;
+            state.maxRounds = parseInt(document.getElementById('round-count').value) || 5;
+            state.currentRound = 1;
+            state.totalScore = 0;
+            updateHUD();
+
+            document.getElementById('menu-screen').style.display = 'none';
+            document.getElementById('loading').style.display = 'flex';
+            
+            // Load Map
+            const loader = new GLTFLoader();
+            try {
+                const gltf = await loader.loadAsync(`./maps/${state.mapName}.glb`);
+                mapModel = gltf.scene;
+                
+                // Optimize Mesh
+                mapModel.traverse((child) => {
+                    if (child.isMesh) {
+                        child.castShadow = false;
+                        child.receiveShadow = false;
+                        // Identify ground? For now assume all meshes are collider candidates
+                        groundMeshes.push(child);
+                    }
+                });
+                
+                scene.add(mapModel);
+                
+                // Load Minimap Image
+                const mapLayer = document.getElementById('map-image-layer');
+                mapLayer.style.backgroundImage = `url('./maps/${state.mapName}.png')`;
+
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('game-container').style.display = 'block';
+                
+                startRound();
+                animate();
+
+            } catch (error) {
+                alert("Error loading map: " + error.message + "\nMake sure .glb file exists in /maps/ folder.");
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('menu-screen').style.display = 'flex';
+            }
+        };
+
+        const startRound = () => {
+            state.isRoundActive = true;
+            document.getElementById('message-overlay').style.display = 'none';
+            document.getElementById('guess-btn').style.display = 'none';
+            state.pinPosition = null;
+            document.getElementById('map-pin').style.display = 'none';
+            resetMapZoom();
+
+            findRandomSpawn();
+        };
+
+        const findRandomSpawn = () => {
+            // Try to find a valid ground point
+            let found = false;
+            let attempts = 0;
+            const range = 200; // Map specific scaling needed
+
+            while (!found && attempts < 100) {
+                const x = (Math.random() - 0.5) * range * 2;
+                const z = (Math.random() - 0.5) * range * 2;
+                
+                // Raycast down from high up
+                const start = new THREE.Vector3(x, 500, z);
+                const down = new THREE.Vector3(0, -1, 0);
+                raycaster.set(start, down);
+                
+                const intersects = raycaster.intersectObjects(groundMeshes);
+                
+                if (intersects.length > 0) {
+                    const hit = intersects[0];
+                    if (hit.point.y > -50) { // Avoid abyss
+                        state.spawnPoint.copy(hit.point).add(new THREE.Vector3(0, PLAYER_HEIGHT, 0));
+                        state.currentLoc.copy(state.spawnPoint);
+                        camera.position.copy(state.currentLoc);
+                        cameraAngle.phi = 0; 
+                        cameraAngle.theta = 0;
+                        updateCameraRotation();
+                        found = true;
+                    }
+                }
+                attempts++;
+            }
+            if (!found) alert("Could not find spawn point. Check map scaling.");
+        };
+
+        const returnToSpawn = () => {
+            camera.position.copy(state.spawnPoint);
+            state.currentLoc.copy(state.spawnPoint);
+        };
+
+        // --- CONTROLS (Google Maps Style) ---
+        // 1. Drag/Touch Drag to rotate camera
+        // 2. Click/Tap on ground to move there
+
+        const setupInput = () => {
+            const canvas = document.getElementById('view-canvas');
+
+            // Mouse Events
+            canvas.addEventListener('mousedown', (e) => {
+                isDraggingView = true;
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (isDraggingView) {
+                    const deltaX = e.clientX - previousMousePosition.x;
+                    const deltaY = e.clientY - previousMousePosition.y;
+                    rotateCamera(deltaX, deltaY);
+                    previousMousePosition = { x: e.clientX, y: e.clientY };
+                }
+                
+                // Hover for move marker
+                if (!isDraggingView) {
+                    updateCursor(e.clientX, e.clientY);
+                }
+            });
+
+            window.addEventListener('mouseup', (e) => {
+                if (isDraggingView) {
+                    isDraggingView = false;
+                } else {
+                    // Clicked without dragging -> Move
+                    attemptMove(e.clientX, e.clientY);
+                }
+            });
+
+            // Touch Events (Simplified)
+            canvas.addEventListener('touchstart', (e) => {
+                isDraggingView = true;
+                previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            }, {passive: false});
+
+            canvas.addEventListener('touchmove', (e) => {
+                if (isDraggingView) {
+                    const deltaX = e.touches[0].clientX - previousMousePosition.x;
+                    const deltaY = e.touches[0].clientY - previousMousePosition.y;
+                    rotateCamera(deltaX, deltaY);
+                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                }
+                e.preventDefault();
+            }, {passive: false});
+            
+            canvas.addEventListener('touchend', (e) => {
+                isDraggingView = false;
+                // Basic tap detection logic would go here
+            });
+        };
+
+        const rotateCamera = (dx, dy) => {
+            const sensitivity = 0.005;
+            cameraAngle.theta -= dx * sensitivity;
+            cameraAngle.phi -= dy * sensitivity;
+            // Clamp vertical
+            cameraAngle.phi = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, cameraAngle.phi));
+            updateCameraRotation();
+        };
+
+        const updateCameraRotation = () => {
+            const target = new THREE.Vector3();
+            target.x = Math.sin(cameraAngle.theta) * Math.cos(cameraAngle.phi);
+            target.y = Math.sin(cameraAngle.phi);
+            target.z = Math.cos(cameraAngle.theta) * Math.cos(cameraAngle.phi);
+            camera.lookAt(camera.position.clone().add(target));
+        };
+
+        const updateCursor = (screenX, screenY) => {
+            // Update the 2D overlay cursor position or 3D ring
+            // Using Raycaster to find spot on ground
+            mouse.x = (screenX / window.innerWidth) * 2 - 1;
+            mouse.y = -(screenY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            
+            const intersects = raycaster.intersectObjects(groundMeshes);
+            const cursor = document.getElementById('nav-cursor');
+
+            if (intersects.length > 0) {
+                // Project 3D point back to 2D screen for the CSS marker
+                const point = intersects[0].point;
+                // Only show if close enough to be walkable
+                if (point.distanceTo(camera.position) < 50) {
+                    const screenPos = point.clone().project(camera);
+                    const x = (screenPos.x * .5 + .5) * window.innerWidth;
+                    const y = (screenPos.y * -.5 + .5) * window.innerHeight;
+                    
+                    cursor.style.display = 'block';
+                    cursor.style.left = x + 'px';
+                    cursor.style.top = y + 'px';
+                    return;
+                }
+            }
+            cursor.style.display = 'none';
+        };
+
+        const attemptMove = (screenX, screenY) => {
+            mouse.x = (screenX / window.innerWidth) * 2 - 1;
+            mouse.y = -(screenY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(groundMeshes);
+            
+            if (intersects.length > 0) {
+                const target = intersects[0].point;
+                // Simple teleport with transition
+                if (target.distanceTo(camera.position) < 50) {
+                    const newPos = target.add(new THREE.Vector3(0, PLAYER_HEIGHT, 0));
+                    // Basic animation could go here, for now teleport
+                    camera.position.copy(newPos);
+                    state.currentLoc.copy(newPos);
+                }
+            }
+        };
+
+        // --- MAP & SCORING ---
+
+        const setupMapControls = () => {
+            const mapLayer = document.getElementById('map-image-layer');
+            const pin = document.getElementById('map-pin');
+
+            // Map Click (Drop Pin)
+            mapLayer.addEventListener('click', (e) => {
+                if(!state.isRoundActive) return;
+                const rect = mapLayer.getBoundingClientRect();
+                const x = (e.clientX - rect.left) / rect.width;
+                const y = (e.clientY - rect.top) / rect.height;
+                
+                state.pinPosition = {x, y};
+                
+                pin.style.display = 'block';
+                pin.style.left = (x * 100) + '%';
+                pin.style.top = (y * 100) + '%';
+                
+                document.getElementById('guess-btn').style.display = 'block';
+            });
+            
+            // Zoom logic (Simplified CSS transform)
+            document.getElementById('zoom-in').addEventListener('click', () => {
+                state.mapZoom = Math.min(state.mapZoom + 0.5, 3);
+                mapLayer.style.transform = `scale(${state.mapZoom})`;
+            });
+            document.getElementById('zoom-out').addEventListener('click', () => {
+                state.mapZoom = Math.max(state.mapZoom - 0.5, 1);
+                mapLayer.style.transform = `scale(${state.mapZoom})`;
+            });
+            
+            // Allow Map Pan (Mobile mainly)
+            // Note: Full pan implementation requires tracking drag on the map container
+            // For brevity, this is left as basic zoom centered.
+        };
+
+        const makeGuess = () => {
+            if (!state.pinPosition) return;
+            state.isRoundActive = false;
+
+            // Normalize Spawn Point to Map Coordinates (0-1)
+            // Assumption: The map image corresponds perfectly to World Coordinates -250 to +250
+            const mapRange = 500; // e.g., -250 to 250
+            const normSpawnX = (state.spawnPoint.x + (mapRange/2)) / mapRange;
+            const normSpawnZ = (state.spawnPoint.z + (mapRange/2)) / mapRange;
+
+            // Distance on normalized 0-1 plane
+            const dx = state.pinPosition.x - normSpawnX;
+            const dy = state.pinPosition.y - normSpawnZ; // Map Y is World Z
+            const distPercent = Math.sqrt(dx*dx + dy*dy);
+            
+            // Calculate Score (Max 5000, Exp falloff)
+            // Let's say 5% distance error is 0 points? No, GeoGuessr is lenient.
+            // If distance < 0.02 (2% of map width) -> 5000 pts
+            
+            let points = 0;
+            const threshold = 0.02; // "Few meters" in world space relative to map
+            if (distPercent < threshold) {
+                points = 5000;
+            } else {
+                points = Math.floor(5000 * Math.exp(-(distPercent - threshold) * 10));
+            }
+            if (points < 0) points = 0;
+
+            state.totalScore += points;
+            
+            // Show Result
+            document.getElementById('msg-title').innerText = points === 5000 ? "PERFECT" : points + " PTS";
+            document.getElementById('msg-detail').innerText = `TOTAL: ${state.totalScore}`;
+            document.getElementById('message-overlay').style.display = 'block';
+            
+            // Show actual location on map (Green marker)
+            const correctPin = document.createElement('div');
+            correctPin.style.cssText = `position:absolute; width:10px; height:10px; background:#0f0; border:2px solid white; border-radius:50%; transform:translate(-50%,-50%); left:${normSpawnX*100}%; top:${normSpawnZ*100}%;`;
+            document.getElementById('map-image-layer').appendChild(correctPin);
+            
+            // Draw line (simple SVG line could be added here, omitting for single-file brevity)
+        };
+
+        const nextRound = () => {
+            // Cleanup map markers
+            const layer = document.getElementById('map-image-layer');
+            // Remove all children except original pin (or just hide them)
+            while(layer.children.length > 1) { layer.removeChild(layer.lastChild); }
+            
+            if (state.currentRound < state.maxRounds) {
+                state.currentRound++;
+                updateHUD();
+                startRound();
+            } else {
+                // Game Over
+                document.getElementById('msg-title').innerText = "GAME OVER";
+                document.getElementById('msg-detail').innerText = `FINAL SCORE: ${state.totalScore}`;
+                document.getElementById('next-round-btn').innerText = "MAIN MENU";
+                document.getElementById('next-round-btn').onclick = () => location.reload();
+            }
+        };
+
+        const updateHUD = () => {
+            document.getElementById('round-display').innerText = `${state.currentRound}/${state.maxRounds}`;
+            document.getElementById('score-display').innerText = state.totalScore;
+        };
+
+        const resetMapZoom = () => {
+            state.mapZoom = 1;
+            document.getElementById('map-image-layer').style.transform = `scale(1)`;
+        };
+
+        const onWindowResize = () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+
+        const animate = () => {
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+        };
+
+        init();
+
+    </script>
+</body>
+</html>
